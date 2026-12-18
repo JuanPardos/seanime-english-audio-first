@@ -19,142 +19,141 @@ interface MkvMergeInfo {
   tracks?: MkvTrack[];
 }
 
-const LANG_NAMES: Record<string, string> = {
-  eng: "English",
-  en: "English",
-  jpn: "Japanese",
-  ja: "Japanese",
-  spa: "Español",
-  es: "Español",
-  fre: "Français",
-  fra: "Français",
-  fr: "Français",
-  ger: "Deutsch",
-  deu: "Deutsch",
-  de: "Deutsch",
-  ita: "Italiano",
-  it: "Italiano",
-  por: "Português",
-  pt: "Português",
-  rus: "Русский",
-  ru: "Русский",
-  chi: "中文",
-  zho: "中文",
-  zh: "中文",
-  kor: "한국어",
-  ko: "한국어",
-  und: "Unknown",
-};
-
-function formatTrackLabel(track: MkvTrack, index: number): string {
-  const rawLang = (track.properties?.language || track.properties?.language_ietf || "und").toLowerCase();
-  const baseName = LANG_NAMES[rawLang] || rawLang.toUpperCase();
-  const trackName = track.properties?.track_name?.trim();
-  const langTag = rawLang !== "und" ? ` (${rawLang})` : "";
-  const extra = trackName ? ` - ${trackName}` : "";
-  return `${baseName}${langTag}${extra} [#${index + 1}]`;
-}
-
-function isEnglishTrack(track: MkvTrack): boolean {
-  const lang = (track.properties?.language || "").toLowerCase();
-  const ietf = (track.properties?.language_ietf || "").toLowerCase();
-  return lang === "eng" || lang === "en" || ietf === "en" || ietf.startsWith("en-");
-}
-
-function getMkvTracks(filePath: string): MkvTrack[] {
-  const jsonBytes = $os.cmd("mkvmerge", "-J", filePath).output();
-  const info: MkvMergeInfo = JSON.parse($toString(jsonBytes));
-  return info.tracks || [];
-}
-
-function setFirstAudioTrack(filePath: string, targetAudioTrackId: number, tracks?: MkvTrack[]): boolean {
-  const allTracks = tracks || getMkvTracks(filePath);
-  const audioTracks = allTracks.filter((t) => t.type === "audio");
-  const targetTrack = audioTracks.find((t) => t.id === targetAudioTrackId);
-
-  if (!targetTrack) {
-    throw new Error(`Audio track ${targetAudioTrackId} not found`);
-  }
-
-  const firstAudioIsTarget = audioTracks[0].id === targetTrack.id;
-  const targetIsDefault = targetTrack.properties?.default_track === true;
-  const otherAudioNotDefault = audioTracks
-    .filter((t) => t.id !== targetTrack.id)
-    .every((t) => t.properties?.default_track !== true);
-
-  if (firstAudioIsTarget && targetIsDefault && otherAudioNotDefault) {
-    return false;
-  }
-
-  const videoTracks = allTracks.filter((t) => t.type === "video");
-  const subTracks = allTracks.filter((t) => t.type === "subtitles");
-  const otherTracks = allTracks.filter(
-    (t) => t.type !== "video" && t.type !== "audio" && t.type !== "subtitles",
-  );
-  const otherAudioTracks = audioTracks.filter((t) => t.id !== targetTrack.id);
-
-  const orderedTracks = [
-    ...videoTracks,
-    targetTrack,
-    ...otherAudioTracks,
-    ...subTracks,
-    ...otherTracks,
-  ];
-  const trackOrder = orderedTracks.map((t) => `0:${t.id}`).join(",");
-
-  const tmpPath = `${filePath}.tmp_audio.mkv`;
-  const args: string[] = [
-    "-o",
-    tmpPath,
-    "--track-order",
-    trackOrder,
-    "--default-track-flag",
-    `${targetTrack.id}:1`,
-  ];
-
-  for (const t of otherAudioTracks) {
-    args.push("--default-track-flag", `${t.id}:0`);
-  }
-
-  args.push(filePath);
-
-  try {
-    $os.cmd("mkvmerge", ...args).run();
-    $os.rename(tmpPath, filePath);
-    return true;
-  } catch (err) {
-    try {
-      $os.remove(tmpPath);
-    } catch {
-      // Ignore cleanup errors if temp file was not created
-    }
-    throw err;
-  }
-}
-
-function setEnglishFirst(filePath: string): "updated" | "already_ok" | "no_english" {
-  const tracks = getMkvTracks(filePath);
-  const audioTracks = tracks.filter((t) => t.type === "audio");
-  const engTrack = audioTracks.find(isEnglishTrack);
-
-  if (!engTrack) {
-    return "no_english";
-  }
-
-  const changed = setFirstAudioTrack(filePath, engTrack.id, tracks);
-  return changed ? "updated" : "already_ok";
-}
-
 function init() {
   console.log("[English Audio First] Plugin loaded");
 }
 
 $ui.register((ctx) => {
+  const LANG_NAMES: Record<string, string> = {
+    eng: "English",
+    en: "English",
+    jpn: "Japanese",
+    ja: "Japanese",
+    spa: "Español",
+    es: "Español",
+    fre: "Français",
+    fra: "Français",
+    fr: "Français",
+    ger: "Deutsch",
+    deu: "Deutsch",
+    de: "Deutsch",
+    ita: "Italiano",
+    it: "Italiano",
+    por: "Português",
+    pt: "Português",
+    rus: "Русский",
+    ru: "Русский",
+    chi: "中文",
+    zho: "中文",
+    zh: "中文",
+    kor: "한국어",
+    ko: "한국어",
+    und: "Unknown",
+  };
+
+  function formatTrackLabel(track: MkvTrack, index: number): string {
+    const rawLang = (track.properties?.language || track.properties?.language_ietf || "und").toLowerCase();
+    const baseName = LANG_NAMES[rawLang] || rawLang.toUpperCase();
+    const trackName = track.properties?.track_name?.trim();
+    const langTag = rawLang !== "und" ? ` (${rawLang})` : "";
+    const extra = trackName ? ` - ${trackName}` : "";
+    return `${baseName}${langTag}${extra} [#${index + 1}]`;
+  }
+
+  function isEnglishTrack(track: MkvTrack): boolean {
+    const lang = (track.properties?.language || "").toLowerCase();
+    const ietf = (track.properties?.language_ietf || "").toLowerCase();
+    return lang === "eng" || lang === "en" || ietf === "en" || ietf.startsWith("en-");
+  }
+
+  function getMkvTracks(filePath: string): MkvTrack[] {
+    const jsonBytes = $os.cmd("mkvmerge", "-J", filePath).output();
+    const info: MkvMergeInfo = JSON.parse($toString(jsonBytes));
+    return info.tracks || [];
+  }
+
+  function setFirstAudioTrack(filePath: string, targetAudioTrackId: number, tracks?: MkvTrack[]): boolean {
+    const allTracks = tracks || getMkvTracks(filePath);
+    const audioTracks = allTracks.filter((t) => t.type === "audio");
+    const targetTrack = audioTracks.find((t) => t.id === targetAudioTrackId);
+
+    if (!targetTrack) {
+      throw new Error(`Audio track ${targetAudioTrackId} not found`);
+    }
+
+    const firstAudioIsTarget = audioTracks[0].id === targetTrack.id;
+    const targetIsDefault = targetTrack.properties?.default_track === true;
+    const otherAudioNotDefault = audioTracks
+      .filter((t) => t.id !== targetTrack.id)
+      .every((t) => t.properties?.default_track !== true);
+
+    if (firstAudioIsTarget && targetIsDefault && otherAudioNotDefault) {
+      return false;
+    }
+
+    const videoTracks = allTracks.filter((t) => t.type === "video");
+    const subTracks = allTracks.filter((t) => t.type === "subtitles");
+    const otherTracks = allTracks.filter(
+      (t) => t.type !== "video" && t.type !== "audio" && t.type !== "subtitles",
+    );
+    const otherAudioTracks = audioTracks.filter((t) => t.id !== targetTrack.id);
+
+    const orderedTracks = [
+      ...videoTracks,
+      targetTrack,
+      ...otherAudioTracks,
+      ...subTracks,
+      ...otherTracks,
+    ];
+    const trackOrder = orderedTracks.map((t) => `0:${t.id}`).join(",");
+
+    const tmpPath = `${filePath}.tmp_audio.mkv`;
+    const args: string[] = [
+      "-o",
+      tmpPath,
+      "--track-order",
+      trackOrder,
+      "--default-track-flag",
+      `${targetTrack.id}:1`,
+    ];
+
+    for (const t of otherAudioTracks) {
+      args.push("--default-track-flag", `${t.id}:0`);
+    }
+
+    args.push(filePath);
+
+    try {
+      $os.cmd("mkvmerge", ...args).run();
+      $os.rename(tmpPath, filePath);
+      return true;
+    } catch (err) {
+      try {
+        $os.remove(tmpPath);
+      } catch {
+        // Ignore cleanup errors if temp file was not created
+      }
+      throw err;
+    }
+  }
+
+  function setEnglishFirst(filePath: string): "updated" | "already_ok" | "no_english" {
+    const tracks = getMkvTracks(filePath);
+    const audioTracks = tracks.filter((t) => t.type === "audio");
+    const engTrack = audioTracks.find(isEnglishTrack);
+
+    if (!engTrack) {
+      return "no_english";
+    }
+
+    const changed = setFirstAudioTrack(filePath, engTrack.id, tracks);
+    return changed ? "updated" : "already_ok";
+  }
+
   let isBulkRunning = false;
   let isSwitchingTrack = false;
   let isScanningDom = false;
   let stopObserver: (() => void) | null = null;
-  const screenState = ctx.screen.state();
 
   // 1. Anime page bulk button
   const btn = ctx.action.newAnimePageButton({
@@ -390,9 +389,6 @@ $ui.register((ctx) => {
   });
 
   ctx.setInterval(() => {
-    const pathname = screenState.get()?.pathname || "";
-    if (pathname.includes("mediastream")) {
-      scanPlaybackModal();
-    }
-  }, 1000);
+    scanPlaybackModal();
+  }, 1500);
 });

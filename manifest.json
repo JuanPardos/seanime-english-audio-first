@@ -1,7 +1,7 @@
 {
   "id": "seanime-english-audio-first",
   "name": "English Audio First",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "manifestURI": "https://raw.githubusercontent.com/JuanPardos/seanime-english-audio-first/main/manifest.json",
   "language": "typescript",
   "type": "plugin",
