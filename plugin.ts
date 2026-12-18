@@ -152,6 +152,9 @@ function init() {
 $ui.register((ctx) => {
   let isBulkRunning = false;
   let isSwitchingTrack = false;
+  let isScanningDom = false;
+  let stopObserver: (() => void) | null = null;
+  const screenState = ctx.screen.state();
 
   // 1. Anime page bulk button
   const btn = ctx.action.newAnimePageButton({
@@ -231,114 +234,165 @@ $ui.register((ctx) => {
   btn.mount();
 
   // 2. Mediastream Playback modal audio selector (Direct Play only)
-  ctx.dom.observe(
-    "div.text-sm.space-y-1",
-    async (elements) => {
-      for (const el of elements) {
-        try {
-          const infoText = (await el.getText()) || "";
-          if (!infoText.includes("Stream type:")) continue;
+  async function processPlaybackInfoElements(elements: any[]) {
+    for (const el of elements) {
+      try {
+        const infoText = (await el.getText()) || "";
+        if (!infoText.includes("Stream type:")) continue;
 
-          const isDirectPlay = /Stream type:\s*DIRECT\b/i.test(infoText);
-          const existing = await el.queryOne("#seanime-directplay-audio-selector");
+        const isDirectPlay = /Stream type:\s*DIRECT\b/i.test(infoText);
+        const existing = await el.queryOne("#seanime-directplay-audio-selector");
 
-          if (!isDirectPlay) {
-            if (existing) existing.remove();
-            el.removeAttribute("data-audio-selector-init");
-            continue;
-          }
-
-          if (existing || (await el.getAttribute("data-audio-selector-init")) === "true") {
-            continue;
-          }
-          el.setAttribute("data-audio-selector-init", "true");
-
-          const parent = await el.getParent();
-          const pathEl = parent ? await parent.queryOne("p.break-all") : null;
-          const filePath = pathEl ? (await pathEl.getText()).trim() : "";
-
-          if (!filePath || !filePath.toLowerCase().endsWith(".mkv")) {
-            continue;
-          }
-
-          const tracks = getMkvTracks(filePath);
-          const audioTracks = tracks.filter((t) => t.type === "audio");
-          if (audioTracks.length === 0) continue;
-
-          const row = await ctx.dom.createElement("div");
-          row.setAttribute("id", "seanime-directplay-audio-selector");
-          row.setAttribute("class", "flex flex-wrap items-center gap-2 pt-2");
-
-          const label = await ctx.dom.createElement("span");
-          label.setAttribute("class", "font-bold");
-          label.setText("Audio track:");
-
-          const select = await ctx.dom.createElement("select");
-          select.setAttribute(
-            "class",
-            "bg-zinc-900 border border-zinc-700 rounded-md px-2.5 py-1 text-xs text-white focus:outline-none focus:border-zinc-500 cursor-pointer disabled:opacity-50",
-          );
-          if (audioTracks.length <= 1) {
-            select.setAttribute("disabled", "true");
-          }
-
-          for (let i = 0; i < audioTracks.length; i++) {
-            const track = audioTracks[i];
-            const opt = await ctx.dom.createElement("option");
-            opt.setAttribute("value", String(track.id));
-            if (i === 0) {
-              opt.setAttribute("selected", "true");
-            }
-            opt.setText(formatTrackLabel(track, i));
-            select.append(opt);
-          }
-
-          const status = await ctx.dom.createElement("span");
-          status.setAttribute("class", "text-xs text-[--muted]");
-          if (audioTracks.length <= 1) {
-            status.setText("(única pista)");
-          }
-
-          let currentFirstId = audioTracks[0].id;
-
-          select.addEventListener("change", async () => {
-            if (isSwitchingTrack) return;
-            const rawVal = await select.getProperty("value");
-            const selectedId = Number(rawVal);
-            if (!selectedId && selectedId !== 0) return;
-            if (selectedId === currentFirstId) return;
-
-            isSwitchingTrack = true;
-            select.setAttribute("disabled", "true");
-            status.setText("Cambiando audio...");
-
-            try {
-              setFirstAudioTrack(filePath, selectedId);
-              currentFirstId = selectedId;
-              status.setText("Listo, recargando...");
-              ctx.toast.success("Idioma cambiado. Recargando reproductor...");
-              ctx.setTimeout(() => {
-                ctx.screen.reload();
-              }, 400);
-            } catch (err) {
-              console.error("[English Audio First] Error cambiando audio:", err);
-              status.setText("Error al cambiar");
-              ctx.toast.error("No se pudo cambiar la pista de audio.");
-              select.removeAttribute("disabled");
-            } finally {
-              isSwitchingTrack = false;
-            }
-          });
-
-          row.append(label);
-          row.append(select);
-          row.append(status);
-          el.append(row);
-        } catch (err) {
-          console.error("[English Audio First] Error en modal Playback:", err);
+        if (!isDirectPlay) {
+          if (existing) existing.remove();
+          el.removeAttribute("data-audio-selector-init");
+          continue;
         }
+
+        if (existing || (await el.getAttribute("data-audio-selector-init")) === "true") {
+          continue;
+        }
+        el.setAttribute("data-audio-selector-init", "true");
+
+        const parent = await el.getParent();
+        const pathEl = parent ? await parent.queryOne("p.break-all") : null;
+        const filePath = pathEl ? (await pathEl.getText()).trim() : "";
+
+        if (!filePath || !filePath.toLowerCase().endsWith(".mkv")) {
+          console.log("[English Audio First] Modal DIRECT detectado pero sin ruta .mkv:", filePath);
+          continue;
+        }
+
+        const tracks = getMkvTracks(filePath);
+        const audioTracks = tracks.filter((t) => t.type === "audio");
+        if (audioTracks.length === 0) continue;
+
+        const row = await ctx.dom.createElement("div");
+        row.setAttribute("id", "seanime-directplay-audio-selector");
+        row.setAttribute("class", "flex flex-wrap items-center gap-2 pt-2");
+
+        const label = await ctx.dom.createElement("span");
+        label.setAttribute("class", "font-bold");
+        label.setText("Audio track:");
+
+        const select = await ctx.dom.createElement("select");
+        select.setAttribute(
+          "class",
+          "bg-zinc-900 border border-zinc-700 rounded-md px-2.5 py-1 text-xs text-white focus:outline-none focus:border-zinc-500 cursor-pointer disabled:opacity-50",
+        );
+        if (audioTracks.length <= 1) {
+          select.setAttribute("disabled", "true");
+        }
+
+        for (let i = 0; i < audioTracks.length; i++) {
+          const track = audioTracks[i];
+          const opt = await ctx.dom.createElement("option");
+          opt.setAttribute("value", String(track.id));
+          if (i === 0) {
+            opt.setAttribute("selected", "true");
+          }
+          opt.setText(formatTrackLabel(track, i));
+          select.append(opt);
+        }
+
+        const status = await ctx.dom.createElement("span");
+        status.setAttribute("class", "text-xs text-[--muted]");
+        if (audioTracks.length <= 1) {
+          status.setText("(única pista)");
+        }
+
+        let currentFirstId = audioTracks[0].id;
+
+        select.addEventListener("change", async () => {
+          if (isSwitchingTrack) return;
+          const rawVal = await select.getProperty("value");
+          const selectedId = Number(rawVal);
+          if (!selectedId && selectedId !== 0) return;
+          if (selectedId === currentFirstId) return;
+
+          isSwitchingTrack = true;
+          select.setAttribute("disabled", "true");
+          status.setText("Cambiando audio...");
+
+          try {
+            setFirstAudioTrack(filePath, selectedId);
+            currentFirstId = selectedId;
+            status.setText("Listo, recargando...");
+            ctx.toast.success("Idioma cambiado. Recargando reproductor...");
+            ctx.setTimeout(() => {
+              ctx.screen.reload();
+            }, 400);
+          } catch (err) {
+            console.error("[English Audio First] Error cambiando audio:", err);
+            status.setText("Error al cambiar");
+            ctx.toast.error("No se pudo cambiar la pista de audio.");
+            select.removeAttribute("disabled");
+          } finally {
+            isSwitchingTrack = false;
+          }
+        });
+
+        row.append(label);
+        row.append(select);
+        row.append(status);
+        el.append(row);
+        console.log("[English Audio First] Selector inyectado para:", filePath);
+      } catch (err) {
+        console.error("[English Audio First] Error en modal Playback:", err);
       }
-    },
-    { identifyChildren: false },
-  );
+    }
+  }
+
+  async function scanPlaybackModal() {
+    if (isScanningDom) return;
+    isScanningDom = true;
+    try {
+      const elements = await ctx.dom.query("div.text-sm.space-y-1");
+      if (elements && elements.length > 0) {
+        await processPlaybackInfoElements(elements);
+      }
+    } catch {
+      // Ignore transient query errors when tab is switching
+    } finally {
+      isScanningDom = false;
+    }
+  }
+
+  function setupObserver() {
+    if (stopObserver) {
+      try {
+        stopObserver();
+      } catch {
+        // Ignore stop errors
+      }
+      stopObserver = null;
+    }
+
+    const [stop] = ctx.dom.observe(
+      "div.text-sm.space-y-1",
+      async (elements) => {
+        await processPlaybackInfoElements(elements);
+      },
+      { identifyChildren: false },
+    );
+    stopObserver = stop;
+    scanPlaybackModal();
+  }
+
+  setupObserver();
+
+  ctx.dom.onReady(() => {
+    setupObserver();
+  });
+
+  ctx.dom.onMainTabReady(() => {
+    setupObserver();
+  });
+
+  ctx.setInterval(() => {
+    const pathname = screenState.get()?.pathname || "";
+    if (pathname.includes("mediastream")) {
+      scanPlaybackModal();
+    }
+  }, 1000);
 });
