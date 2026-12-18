@@ -131,7 +131,7 @@ $ui.register((ctx) => {
       try {
         $os.remove(tmpPath);
       } catch {
-        // Ignore cleanup errors if temp file was not created
+        // Ignore cleanup errors
       }
       throw err;
     }
@@ -148,6 +148,14 @@ $ui.register((ctx) => {
 
     const changed = setFirstAudioTrack(filePath, engTrack.id, tracks);
     return changed ? "updated" : "already_ok";
+  }
+
+  function extractMkvPath(text: string): string {
+    const unixMatch = text.match(/(\/[^\n\r]+?\.mkv)/i);
+    if (unixMatch) return unixMatch[1].trim();
+    const winMatch = text.match(/([A-Za-z]:\\[^\n\r]+?\.mkv)/i);
+    if (winMatch) return winMatch[1].trim();
+    return "";
   }
 
   let isBulkRunning = false;
@@ -233,32 +241,46 @@ $ui.register((ctx) => {
   btn.mount();
 
   // 2. Mediastream Playback modal audio selector (Direct Play only)
-  async function processPlaybackInfoElements(elements: any[]) {
-    for (const el of elements) {
+  async function processDialogs(dialogs: any[]) {
+    for (const dialog of dialogs) {
       try {
-        const infoText = (await el.getText()) || "";
-        if (!infoText.includes("Stream type:")) continue;
+        const dialogText = (await dialog.getText()) || "";
+        if (!dialogText.includes("Stream type:")) continue;
 
-        const isDirectPlay = /Stream type:\s*DIRECT\b/i.test(infoText);
-        const existing = await el.queryOne("#seanime-directplay-audio-selector");
+        const isDirectPlay = /Stream type:\s*DIRECT\b/i.test(dialogText);
+        const existing = await dialog.queryOne("#seanime-directplay-audio-selector");
 
         if (!isDirectPlay) {
           if (existing) existing.remove();
-          el.removeAttribute("data-audio-selector-init");
+          dialog.removeAttribute("data-audio-selector-init");
           continue;
         }
 
-        if (existing || (await el.getAttribute("data-audio-selector-init")) === "true") {
+        if (existing || (await dialog.getAttribute("data-audio-selector-init")) === "true") {
           continue;
         }
-        el.setAttribute("data-audio-selector-init", "true");
+        dialog.setAttribute("data-audio-selector-init", "true");
 
-        const parent = await el.getParent();
-        const pathEl = parent ? await parent.queryOne("p.break-all") : null;
-        const filePath = pathEl ? (await pathEl.getText()).trim() : "";
+        let filePath = "";
+        const paragraphs = await dialog.query("p");
+        let audioCodecP: any = null;
+
+        for (const p of paragraphs) {
+          const pText = ((await p.getText()) || "").trim();
+          if (!filePath && pText.toLowerCase().endsWith(".mkv")) {
+            filePath = pText;
+          }
+          if (pText.includes("Audio codec:")) {
+            audioCodecP = p;
+          }
+        }
+
+        if (!filePath) {
+          filePath = extractMkvPath(dialogText);
+        }
 
         if (!filePath || !filePath.toLowerCase().endsWith(".mkv")) {
-          console.log("[English Audio First] Modal DIRECT detectado pero sin ruta .mkv:", filePath);
+          console.log("[English Audio First] Modal DIRECT sin ruta .mkv");
           continue;
         }
 
@@ -268,7 +290,7 @@ $ui.register((ctx) => {
 
         const row = await ctx.dom.createElement("div");
         row.setAttribute("id", "seanime-directplay-audio-selector");
-        row.setAttribute("class", "flex flex-wrap items-center gap-2 pt-2");
+        row.setAttribute("class", "flex flex-wrap items-center gap-2 pt-2 text-sm");
 
         const label = await ctx.dom.createElement("span");
         label.setAttribute("class", "font-bold");
@@ -334,8 +356,13 @@ $ui.register((ctx) => {
         row.append(label);
         row.append(select);
         row.append(status);
-        el.append(row);
-        console.log("[English Audio First] Selector inyectado para:", filePath);
+
+        if (audioCodecP) {
+          audioCodecP.after(row);
+        } else {
+          dialog.append(row);
+        }
+        console.log("[English Audio First] Selector inyectado en modal Playback para:", filePath);
       } catch (err) {
         console.error("[English Audio First] Error en modal Playback:", err);
       }
@@ -346,12 +373,12 @@ $ui.register((ctx) => {
     if (isScanningDom) return;
     isScanningDom = true;
     try {
-      const elements = await ctx.dom.query("div.text-sm.space-y-1");
-      if (elements && elements.length > 0) {
-        await processPlaybackInfoElements(elements);
+      const dialogs = await ctx.dom.query("[role='dialog']");
+      if (dialogs && dialogs.length > 0) {
+        await processDialogs(dialogs);
       }
-    } catch {
-      // Ignore transient query errors when tab is switching
+    } catch (err) {
+      console.error("[English Audio First] Error en scanPlaybackModal:", err);
     } finally {
       isScanningDom = false;
     }
@@ -368,9 +395,9 @@ $ui.register((ctx) => {
     }
 
     const [stop] = ctx.dom.observe(
-      "div.text-sm.space-y-1",
+      "[role='dialog']",
       async (elements) => {
-        await processPlaybackInfoElements(elements);
+        await processDialogs(elements);
       },
       { identifyChildren: false },
     );
