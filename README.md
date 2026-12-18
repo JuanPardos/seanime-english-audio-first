@@ -1,8 +1,9 @@
 # Seanime English Audio First
 
-Plugin para [Seanime](https://seanime.app/) que añade un botón (**Audio EN primero**) en la página de cada anime para reordenar las pistas de audio de sus archivos `.mkv` usando `mkvmerge`, colocando la pista en inglés (`eng` / `en`) como **primera pista física** y marcada como **`default`** (sin recodificar vídeo ni tocar subtítulos).
+Plugin para [Seanime](https://seanime.app/) que añade:
 
-Útil para **Direct Play en navegador**, donde Chrome/Firefox suelen reproducir siempre la primera pista física ignorando la bandera `default`.
+1. **Selector de idioma en Direct Play:** dentro del modal **Playback info** de Mediastream (solo cuando `Stream type: DIRECT`), muestra un desplegable **Audio track** con los idiomas disponibles en el `.mkv`. Al elegir otro idioma, reordena las pistas con `mkvmerge` y recarga el reproductor.
+2. **Botón rápido en la ficha del anime:** añade **Audio EN primero** para poner el audio en inglés como primera pista física y `default` en todos los `.mkv` de la serie.
 
 ## Requisitos
 
@@ -10,9 +11,9 @@ Plugin para [Seanime](https://seanime.app/) que añade un botón (**Audio EN pri
 
 ## Instalación en Seanime
 
-1. Abre Seanime → **Extensions** → **Install** (o **Add extension**).
+1. Abre Seanime → **Extensions** → **Add extension** (o **Install**).
 2. Pega la URL del manifiesto:
    ```
    https://raw.githubusercontent.com/JuanPardos/seanime-english-audio-first/main/manifest.json
    ```
-3. Acepta los permisos solicitados (`system`, lectura/escritura en tu biblioteca de anime y ejecución de `mkvmerge`).
+3. Acepta los permisos solicitados (`system`, lectura/escritura en tu biblioteca de anime, ejecución de `mkvmerge` y `dom-script-manipulation`).
